@@ -78,7 +78,6 @@ INCLUDES += \
   -I./lib/TOTP \
   -I./lib/chirpy_tx \
   -I./lib/base64 \
-  -I./lib/zodiac \
   -I./lib/planetary \
   -I./lib/sun_events \
   -I./lib/pet \
@@ -113,7 +112,6 @@ SRCS += \
   ./lib/TOTP/TOTP.c \
   ./lib/chirpy_tx/chirpy_tx.c \
   ./lib/base64/base64.c \
-  ./lib/zodiac/zodiac.c \
   ./lib/planetary/planetary.c \
   ./lib/sun_events/sun_events.c \
   ./lib/pet/pet.c \
