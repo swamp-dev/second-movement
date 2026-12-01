@@ -75,10 +75,12 @@ test_all_faces_SRCS := test_all_faces.c $(ALL_FACE_SRCS) $(HARNESS_SRCS) ../loca
 # unsigned long, and totp_lfs_face uses strtok_r from the POSIX headers. The
 # firmware build doesn't fail on warnings, and a face fresh from
 # template/watch_face.py has unused variables, so here warnings don't fail the
-# build either; the sanitizers are what this test checks.
+# build either; the sanitizers are what this test checks. -Wno-format-security
+# is there for the nix gcc wrapper, which adds -Werror=format-security, an
+# error once -Wno-format turns -Wformat off.
 build/test_all_faces: CPPFLAGS += $(FACE_CPPFLAGS) -Ibuild -I../location -I../lib/TOTP -I../lib/base32 \
     -I../lib/base64 -I../lib/chirpy_tx -DBUILD_GIT_HASH='"host"' -D_DEFAULT_SOURCE
-build/test_all_faces: CFLAGS += -Wno-format -Wno-error
+build/test_all_faces: CFLAGS += -Wno-format -Wno-format-security -Wno-error
 build/test_all_faces: build/all_faces.h
 build/all_faces.h: ../watch-faces.mk all_faces_skip.h Makefile
 	@mkdir -p build
