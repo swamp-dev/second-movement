@@ -36,6 +36,10 @@ bool fake_lcd_in_mapping(uint8_t position, uint8_t com, uint8_t seg);
 // segments, so many glyphs collapse there: 6, 8 and 9 all read back as '5'.
 char fake_lcd_char(uint8_t position);
 
+// True if some character draws the pattern at the position, which tells a
+// '?' on the display from fake_lcd_char's '?' for "no character".
+bool fake_lcd_decodes(uint8_t position);
+
 // The text shown in a location, in the order watch_display_text and
 // watch_display_text_with_fallback fill it: TOP is 2 characters on classic
 // and 5 on custom, TOP_LEFT 2 or 3, BOTTOM 6 (7 on custom when the leading

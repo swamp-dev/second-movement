@@ -176,9 +176,54 @@ static const char *candidates(void) {
     return order;
 }
 
+static char decode_char(uint8_t position, const bool (*owned)[SEGS]);
+
+// decode_char's answer when no character draws the pattern.
+#define NO_CHAR '\x01'
+
+// The answer depends only on the LCD type, the position and the state of the
+// pixels it owns, so it's remembered per pattern: decoding means drawing every
+// character, which is slow enough to dominate a long test.
+#define MAX_OWNED 12
+typedef struct {
+    bool listed;
+    uint8_t count;  // owned pixels; above MAX_OWNED there's no memo
+    uint8_t com[MAX_OWNED], seg[MAX_OWNED];
+    char decoded[1 << MAX_OWNED];  // by pixel pattern; 0 until decoded
+} char_memo_t;
+
+static char decoded_char(uint8_t position) {
+    static char_memo_t memo[2][MAX_POSITIONS];
+    const bool (*owned)[SEGS] = owned_pixels(position);
+    char_memo_t *m = &memo[type_index()][position];
+    if (!m->listed) {
+        m->count = 0;
+        for (int com = 0; com < COMS; com++)
+            for (int seg = 0; seg < SEGS; seg++)
+                if (owned[com][seg] && m->count++ < MAX_OWNED) {
+                    m->com[m->count - 1] = (uint8_t)com;
+                    m->seg[m->count - 1] = (uint8_t)seg;
+                }
+        m->listed = true;
+    }
+    if (m->count > MAX_OWNED) return decode_char(position, owned);
+    unsigned key = 0;
+    for (int i = 0; i < m->count; i++) key |= (unsigned)screen[m->com[i]][m->seg[i]] << i;
+    if (!m->decoded[key]) m->decoded[key] = decode_char(position, owned);
+    return m->decoded[key];
+}
+
 char fake_lcd_char(uint8_t position) {
     if (position >= fake_lcd_num_positions()) return '?';
-    const bool (*owned)[SEGS] = owned_pixels(position);
+    char c = decoded_char(position);
+    return c == NO_CHAR ? '?' : c;
+}
+
+bool fake_lcd_decodes(uint8_t position) {
+    return position < fake_lcd_num_positions() && decoded_char(position) != NO_CHAR;
+}
+
+static char decode_char(uint8_t position, const bool (*owned)[SEGS]) {
     // Preference: a letter or digit drawn as itself ('n' over 'M', which
     // classic draws as n), then any letter or digit ('7', which classic draws
     // with the '&' glyph in positions 4 and 6), then other characters.
@@ -197,7 +242,7 @@ char fake_lcd_char(uint8_t position) {
     }
     for (int rank = 0; rank < 4; rank++)
         if (best[rank]) return best[rank];
-    return '?';
+    return NO_CHAR;
 }
 
 // The positions a location fills, in the order watch_display_text and
