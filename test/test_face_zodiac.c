@@ -186,13 +186,14 @@ static void shown_date(uint8_t *month, uint8_t *day) {
     *day = (uint8_t)d;
 }
 
-// Walking 2026-2030 a day at a time, at noon in New York, re-entering the
-// face each day: the sign stays or moves to the next one, each sign's start
-// date stays put while it lasts, and that date is the day of the change or
-// the day before (the ingress fell between two samples).
+// Walking 2026-2030 a day at a time, at noon UTC, re-entering the face each
+// day: the sign stays or moves to the next one, each sign's start date stays
+// put while it lasts, and that date is the day of the change or the day before
+// (the ingress fell between two samples). UTC has no daylight saving, which
+// would move an ingress near midnight to the neighbouring date.
 static void test_five_years_daily(void) {
-    int64_t t = utc(2026, 1, 1, 17, 0);
-    start_face(t, UTZ_NEW_YORK);
+    int64_t t = utc(2026, 1, 1, 12, 0);
+    start_face(t, UTZ_UTC);
     int last = shown_sign();
     uint8_t last_m = 0, last_d = 0;
     shown_date(&last_m, &last_d);
