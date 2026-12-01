@@ -9,6 +9,8 @@
 #include "harness_hw.h"
 #include "watch.h"
 #include "watch_utility.h"
+#include "delay.h"
+#include "lis2dw.h"
 
 static void _fail(const char *message) {
     fprintf(stderr, "harness: %s\n", message);
@@ -193,6 +195,36 @@ void watch_buzzer_play_sequence_with_volume(int8_t *note_sequence, void (*callba
     buzzer_end = counter + _sequence_ticks(note_sequence) * BUZZER_TICK_COUNTS;
 }
 
+// watch_tcc.c:155-215 asks `raw_source` for one tone at a time at 64 Hz until
+// it says it's done or gives a zero duration. The harness asks for them all
+// at once to time the end, and logs the sound with an empty sequence.
+void watch_buzzer_play_raw_source_with_volume(watch_buzzer_raw_source_t raw_source, void *userdata,
+                                              watch_cb_t callback_on_end, watch_buzzer_volume_t volume) {
+    watch_buzzer_abort_sequence();
+    if (buzzer_cb_start_global) buzzer_cb_start_global();
+
+    if (sound_count == MAX_SOUNDS) _fail("more than 256 sounds logged; call harness_buzzer_clear");
+    harness_sound_t *sound = &sounds[sound_count++];
+    memset(sound, 0, sizeof(*sound));
+    sound->volume = volume;
+
+    uint32_t ticks = 1;
+    for (uint16_t position = 0;; position++) {
+        uint16_t period = 0, duration = 0;
+        if (raw_source(position, userdata, &period, &duration) || duration == 0) break;
+        ticks += duration;
+        if (position == UINT16_MAX) _fail("a raw buzzer source that never ends");
+    }
+
+    buzzer_active = true;
+    buzzer_cb_finished = callback_on_end;
+    buzzer_end = counter + ticks * BUZZER_TICK_COUNTS;
+}
+
+void watch_buzzer_play_raw_source(watch_buzzer_raw_source_t raw_source, void *userdata, watch_cb_t callback_on_end) {
+    watch_buzzer_play_raw_source_with_volume(raw_source, userdata, callback_on_end, WATCH_BUZZER_VOLUME_LOUD);
+}
+
 void watch_buzzer_play_sequence(int8_t *note_sequence, void (*callback_on_end)(void)) {
     watch_buzzer_play_sequence_with_volume(note_sequence, callback_on_end, WATCH_BUZZER_VOLUME_LOUD);
 }
@@ -264,6 +296,10 @@ bool HAL_GPIO_BTN_ALARM_read(void) {
     return button_down[BUTTON_ALARM];
 }
 
+bool HAL_GPIO_A4_read(void) {
+    return false;
+}
+
 // On the watch these blink the colon on a timer; the harness only tracks
 // whether the animation is on.
 void watch_start_sleep_animation(uint32_t duration) {
@@ -277,6 +313,133 @@ bool watch_sleep_animation_is_running(void) {
 
 void watch_stop_sleep_animation(void) {
     sleep_animation_running = false;
+}
+
+// The named LED colours, as watch_tcc.c sets them.
+void watch_set_led_red(void) {
+    watch_set_led_color_rgb(255, 0, 0);
+}
+
+void watch_set_led_green(void) {
+    watch_set_led_color_rgb(0, 255, 0);
+}
+
+void watch_set_led_yellow(void) {
+    watch_set_led_color_rgb(255, 255, 0);
+}
+
+// Silences the buzzer without the callbacks a finished sequence fires
+// (watch_tcc.c only disables the TCC output).
+void watch_set_buzzer_off(void) {
+    buzzer_active = false;
+}
+
+// An indicator blinking on the LCD's own timer: the harness doesn't model it,
+// so the indicator keeps whatever state the face last set.
+void watch_start_indicator_blink_if_possible(watch_indicator_t indicator, uint32_t duration) {
+    (void)indicator;
+    (void)duration;
+}
+
+void watch_stop_blink(void) {
+}
+
+// A busy-wait on the watch, which services no interrupts meanwhile, so no
+// harness time passes either.
+void delay_ms(const uint16_t ms) {
+    (void)ms;
+}
+
+void delay_us(const uint16_t us) {
+    (void)us;
+}
+
+uint16_t watch_get_vcc_voltage(void) {
+    return HARNESS_VCC_MV;
+}
+
+// The RTC's frequency correction and enable bit (nanosec_face, finetune_face).
+// The harness clock runs exactly, so neither changes it.
+void watch_rtc_enable(bool en) {
+    (void)en;
+}
+
+void watch_rtc_freqcorr_write(int16_t value, int16_t sign) {
+    (void)value;
+    (void)sign;
+}
+
+// ---------------------------------------------------------------------------
+// The RWWEE flash watch_storage.h exposes, in RAM: rows of NVMCTRL_ROW_SIZE
+// bytes, erased to 0xFF.
+
+#define STORAGE_ROWS (NVMCTRL_RWWEE_PAGES * NVMCTRL_PAGE_SIZE / NVMCTRL_ROW_SIZE)
+static uint8_t storage[STORAGE_ROWS][NVMCTRL_ROW_SIZE];
+
+static bool _storage_in_range(uint32_t row, uint32_t offset, uint32_t size) {
+    return row < STORAGE_ROWS && offset <= NVMCTRL_ROW_SIZE && size <= NVMCTRL_ROW_SIZE - offset;
+}
+
+bool watch_storage_read(uint32_t row, uint32_t offset, uint8_t *buffer, uint32_t size) {
+    if (!_storage_in_range(row, offset, size)) return false;
+    memcpy(buffer, &storage[row][offset], size);
+    return true;
+}
+
+// Flash can only clear bits, so a write ANDs into what's there.
+bool watch_storage_write(uint32_t row, uint32_t offset, const uint8_t *buffer, uint32_t size) {
+    if (!_storage_in_range(row, offset, size)) return false;
+    for (uint32_t i = 0; i < size; i++) storage[row][offset + i] &= buffer[i];
+    return true;
+}
+
+bool watch_storage_erase(uint32_t row) {
+    if (row >= STORAGE_ROWS) return false;
+    memset(storage[row], 0xFF, NVMCTRL_ROW_SIZE);
+    return true;
+}
+
+bool watch_storage_sync(void) {
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// The LIS2DW accelerometer: its settings read back what was written, and the
+// FIFO always holds one reading of the watch lying still, face up (+1 g on Z
+// at the default ±2 g range).
+
+static struct {
+    lis2dw_mode_t mode;
+    lis2dw_data_rate_t data_rate;
+    lis2dw_low_power_mode_t low_power;
+    lis2dw_bandwidth_filtering_mode_t bandwidth;
+    lis2dw_range_t range;
+    lis2dw_filter_t filter;
+    bool low_noise;
+} accel;
+
+void lis2dw_set_mode(lis2dw_mode_t mode) { accel.mode = mode; }
+lis2dw_mode_t lis2dw_get_mode(void) { return accel.mode; }
+void lis2dw_set_data_rate(lis2dw_data_rate_t rate) { accel.data_rate = rate; }
+lis2dw_data_rate_t lis2dw_get_data_rate(void) { return accel.data_rate; }
+void lis2dw_set_low_power_mode(lis2dw_low_power_mode_t mode) { accel.low_power = mode; }
+lis2dw_low_power_mode_t lis2dw_get_low_power_mode(void) { return accel.low_power; }
+void lis2dw_set_bandwidth_filtering(lis2dw_bandwidth_filtering_mode_t mode) { accel.bandwidth = mode; }
+lis2dw_bandwidth_filtering_mode_t lis2dw_get_bandwidth_filtering(void) { return accel.bandwidth; }
+void lis2dw_set_range(lis2dw_range_t range) { accel.range = range; }
+lis2dw_range_t lis2dw_get_range(void) { return accel.range; }
+void lis2dw_set_filter_type(lis2dw_filter_t filter) { accel.filter = filter; }
+lis2dw_filter_t lis2dw_get_filter_type(void) { return accel.filter; }
+void lis2dw_set_low_noise_mode(bool on) { accel.low_noise = on; }
+bool lis2dw_get_low_noise_mode(void) { return accel.low_noise; }
+void lis2dw_enable_fifo(void) {}
+void lis2dw_disable_fifo(void) {}
+void lis2dw_clear_fifo(void) {}
+
+bool lis2dw_read_fifo(lis2dw_fifo_t *fifo_data) {
+    fifo_data->count = 1;
+    fifo_data->readings[0] = (lis2dw_reading_t){.x = 0, .y = 0, .z = 0x4000};
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +461,8 @@ void hw_reset(watch_date_time_t utc) {
     led = (harness_led_t){0};
     memset(button_down, 0, sizeof(button_down));
     sleep_animation_running = false;
+    memset(storage, 0xFF, sizeof(storage));
+    memset(&accel, 0, sizeof(accel));
 }
 
 bool hw_step(void) {

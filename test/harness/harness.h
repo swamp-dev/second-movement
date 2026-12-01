@@ -64,8 +64,8 @@ movement_settings_t harness_default_settings(void);
 
 // Resets everything: the display (to `lcd`), the RTC (to `utc`, at the start
 // of a second), movement's state, the buzzer and LED logs, and the face under
-// test (its context is freed with free(); anything the context points to
-// isn't). Call it before every test.
+// test (its old context is kept but no longer used, as a face may have
+// pointed it at static memory). Call it before every test.
 void harness_init(watch_lcd_type_t lcd, watch_date_time_t utc, movement_settings_t settings);
 
 // Installs `face` at HARNESS_FACE_INDEX and boots it as app_setup does on
@@ -124,10 +124,17 @@ harness_led_t harness_led(void);
 // or replaces one; harness_read_file copies up to `size` bytes of one and
 // returns how many (0 if there is no such file). harness_init removes them
 // all, so store a file after it and before harness_load_face.
-#define HARNESS_MAX_FILES 4
-#define HARNESS_MAX_FILE_NAME 15
-#define HARNESS_MAX_FILE_SIZE 32
+#define HARNESS_MAX_FILES 16
+#define HARNESS_MAX_FILE_NAME 31
+#define HARNESS_MAX_FILE_SIZE 1024
 void harness_write_file(const char *name, const void *data, size_t length);
 size_t harness_read_file(const char *name, void *buf, size_t size);
+
+// What the harness's sensors read. There is no thermistor or accelerometer:
+// movement_get_temperature returns HARNESS_TEMPERATURE_C, as the simulator
+// does, watch_get_vcc_voltage HARNESS_VCC_MV, and the lis2dw_* calls a face
+// makes see an accelerometer lying still, face up.
+#define HARNESS_TEMPERATURE_C 25.0f
+#define HARNESS_VCC_MV 3000
 
 #endif // HARNESS_H_

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "filesystem.h"
 #include "harness_hw.h"
 #include "watch.h"
 #include "watch_utility.h"
@@ -371,7 +372,8 @@ void movement_request_tick_frequency(uint8_t freq) {
 
     watch_rtc_disable_matching_periodic_callbacks(0xFF);
 
-    uint32_t tmp = (freq & 0xFF) << 24;
+    // movement.c shifts an int here, which overflows at 128 Hz (#144).
+    uint32_t tmp = (uint32_t)(freq & 0xFF) << 24;
     uint8_t per_n = __builtin_clz(tmp);
 
     movement_state.tick_frequency = freq;
@@ -398,6 +400,14 @@ void movement_illuminate_led(void) {
             movement_volatile_state.schedule_next_comp = true;
         }
     }
+}
+
+// movement.c:460-467
+void movement_force_led_on(uint8_t red, uint8_t green, uint8_t blue) {
+    movement_state.light_on = true;
+    watch_set_led_color_rgb(red, green, blue);
+    watch_rtc_disable_comp_callback_no_schedule(LED_TIMEOUT);
+    movement_volatile_state.schedule_next_comp = true;
 }
 
 // movement.c:469-475
@@ -601,6 +611,197 @@ bool movement_enable_tap_detection_if_available(bool enable_double_tap) {
 
 bool movement_disable_tap_detection_if_available(void) {
     return false;
+}
+
+// movement.c:778-792
+movement_clock_mode_t movement_clock_mode_24h(void) {
+    return movement_state.settings.bit.clock_mode_24h ? MOVEMENT_CLOCK_MODE_24H : MOVEMENT_CLOCK_MODE_12H;
+}
+
+bool movement_use_imperial_units(void) {
+    return movement_state.settings.bit.use_imperial_units;
+}
+
+void movement_set_use_imperial_units(bool value) {
+    movement_state.settings.bit.use_imperial_units = value;
+}
+
+// movement_custom_signal_tunes.h, SIGNAL_TUNE_DEFAULT (movement_config.h:58)
+static int8_t signal_tune[] = {
+    BUZZER_NOTE_C8, 5,
+    BUZZER_NOTE_REST, 6,
+    BUZZER_NOTE_C8, 5,
+    0
+};
+
+// movement.c:580-582
+void movement_play_signal(void) {
+    movement_play_sequence(signal_tune, BUZZER_PRIORITY_SIGNAL);
+}
+
+// movement.c:588-618
+void movement_play_alarm_beeps(uint8_t rounds, watch_buzzer_note_t alarm_note) {
+    static int8_t custom_alarm_tune[19];
+
+    if (rounds == 0) rounds = 1;
+    if (rounds > 20) rounds = 20;
+
+    for (uint8_t i = 0; i < 9; i++) {
+        uint8_t note_idx = i * 2;
+        uint8_t duration_idx = note_idx + 1;
+
+        int8_t note = alarm_tune[note_idx];
+        int8_t duration = alarm_tune[duration_idx];
+
+        if (note == BUZZER_NOTE_C8) {
+            note = alarm_note;
+        } else if (note < 0) {
+            duration = rounds;
+        }
+
+        custom_alarm_tune[note_idx] = note;
+        custom_alarm_tune[duration_idx] = duration;
+    }
+
+    custom_alarm_tune[18] = 0;
+
+    movement_play_sequence(custom_alarm_tune, BUZZER_PRIORITY_ALARM);
+}
+
+// movement.c:660-694
+int32_t movement_get_timezone_offset_for_date_in_zone(watch_date_time_t date_time, uint8_t zone_index) {
+    int8_t cached_dst_offset = _movement_dst_offset_cache[zone_index];
+
+    if (cached_dst_offset == TIMEZONE_DOES_NOT_OBSERVE) {
+        return (int32_t)zone_defns[zone_index].offset_inc_minutes * OFFSET_INCREMENT * 60;
+    }
+
+    udatetime_t udt = _movement_convert_date_time_to_udate(date_time);
+    return (int32_t)zone_offset_at_standard(&zone_defns[zone_index], udt) * 60;
+}
+
+int32_t movement_get_timezone_offset_for_date(watch_date_time_t date_time) {
+    return movement_get_timezone_offset_for_date_in_zone(date_time, movement_state.settings.bit.time_zone);
+}
+
+int32_t movement_get_timezone_offset_at_timestamp(uint32_t utc_timestamp) {
+    return (int32_t)zone_offset_at_unix_time(&zone_defns[movement_state.settings.bit.time_zone], utc_timestamp) * 60;
+}
+
+int32_t movement_get_timezone_index(void) {
+    return movement_state.settings.bit.time_zone;
+}
+
+void movement_set_timezone_index(uint8_t value) {
+    movement_state.settings.bit.time_zone = value;
+}
+
+watch_date_time_t movement_get_date_time_in_zone(uint8_t zone_index) {
+    int32_t offset = movement_get_current_timezone_offset_for_zone(zone_index);
+    return watch_utility_date_time_from_unix_time(watch_rtc_get_unix_time(), offset);
+}
+
+// movement.c:722-732
+void movement_set_local_date_time(watch_date_time_t date_time) {
+    const uzone_packed_t *zone = &zone_defns[movement_state.settings.bit.time_zone];
+    udatetime_t local = _movement_convert_date_time_to_udate(date_time);
+    int16_t current_offset = movement_get_current_timezone_offset() / 60;
+    int32_t offset = (int32_t)zone_offset_at_local_preferring(zone, local, current_offset) * 60;
+    movement_set_utc_timestamp(watch_utility_date_time_to_unix_time(date_time, offset));
+}
+
+// movement.c:832-846
+void movement_store_settings(void) {
+    // Zeroed here (movement.c doesn't): with no settings file, the read leaves it as is.
+    movement_settings_t old_settings = {0};
+    filesystem_read_file("settings.u32", (char *)&old_settings, sizeof(movement_settings_t));
+    if (movement_state.settings.reg != old_settings.reg) {
+        filesystem_write_file("settings.u32", (char *)&movement_state.settings, sizeof(movement_settings_t));
+    }
+}
+
+// The settings face's getters and setters (movement.c:754-830).
+void movement_set_clock_mode_24h(movement_clock_mode_t value) {
+    movement_state.settings.bit.clock_mode_24h = (value == MOVEMENT_CLOCK_MODE_24H);
+}
+
+void movement_set_button_should_sound(bool value) {
+    movement_state.settings.bit.button_should_sound = value;
+}
+
+void movement_set_button_volume(watch_buzzer_volume_t value) {
+    movement_state.settings.bit.button_volume = value;
+}
+
+void movement_set_signal_volume(watch_buzzer_volume_t value) {
+    movement_state.signal_volume = value;
+}
+
+void movement_set_alarm_volume(watch_buzzer_volume_t value) {
+    movement_state.alarm_volume = value;
+}
+
+uint8_t movement_get_fast_tick_timeout(void) {
+    return movement_state.settings.bit.to_interval;
+}
+
+void movement_set_fast_tick_timeout(uint8_t value) {
+    movement_state.settings.bit.to_interval = value;
+}
+
+uint8_t movement_get_low_energy_timeout(void) {
+    return movement_state.settings.bit.le_interval;
+}
+
+void movement_set_low_energy_timeout(uint8_t value) {
+    movement_state.settings.bit.le_interval = value;
+}
+
+movement_color_t movement_backlight_color(void) {
+    return (movement_color_t){
+        .red = movement_state.settings.bit.led_red_color,
+        .green = movement_state.settings.bit.led_green_color,
+        .blue = movement_state.settings.bit.led_blue_color,
+    };
+}
+
+uint8_t movement_get_backlight_dwell(void) {
+    return movement_state.settings.bit.led_duration;
+}
+
+void movement_set_backlight_dwell(uint8_t value) {
+    movement_state.settings.bit.led_duration = value;
+}
+
+bool movement_alarm_enabled(void) {
+    return movement_state.alarm_enabled;
+}
+
+void movement_set_alarm_enabled(bool value) {
+    movement_state.alarm_enabled = value;
+}
+
+// movement.c:900-928, with no accelerometer: the rate and the threshold never
+// change, and the threshold reads as 0.
+bool movement_set_accelerometer_background_rate(lis2dw_data_rate_t new_rate) {
+    (void)new_rate;
+    return false;
+}
+
+uint8_t movement_get_accelerometer_motion_threshold(void) {
+    return 0;
+}
+
+bool movement_set_accelerometer_motion_threshold(uint8_t new_threshold) {
+    (void)new_threshold;
+    return false;
+}
+
+// movement.c:931-951. The harness has no thermistor and reports a fixed
+// temperature, as the simulator does (25 °C). So a watch with no sensor,
+// where movement returns (float)0xFFFFFFFF, isn't covered.
+float movement_get_temperature(void) {
+    return HARNESS_TEMPERATURE_C;
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,9 +1213,64 @@ int32_t filesystem_get_file_size(char *filename) {
     return i < 0 ? -1 : (int32_t)files[i].length;
 }
 
+bool filesystem_file_exists(char *filename) {
+    return find_file(filename) >= 0;
+}
+
+// As filesystem.c: zeroes length + 1 bytes of buf, reads up to length - 1
+// bytes from *offset, and ends the line at the first newline, moving *offset
+// past it.
+bool filesystem_read_line(char *filename, char *buf, int32_t *offset, int32_t length) {
+    memset(buf, 0, (size_t)length + 1);
+    int i = find_file(filename);
+    if (i < 0 || files[i].length == 0) return false;
+    int32_t file_size = (int32_t)files[i].length;
+    if (*offset < file_size) {
+        int32_t n = length - 1 < file_size - *offset ? length - 1 : file_size - *offset;
+        memcpy(buf, files[i].data + *offset, (size_t)n);
+    }
+    for (int32_t j = 0; j < length; j++) {
+        (*offset)++;
+        if (buf[j] == '\n') {
+            buf[j] = 0;
+            break;
+        }
+    }
+    return true;
+}
+
+// filesystem.c: the location is one 32-bit register in location.u32.
+movement_location_t load_location_from_filesystem(void) {
+    movement_location_t location = {0};
+    filesystem_read_file("location.u32", (char *)&location.reg, sizeof(movement_location_t));
+    return location;
+}
+
+void persist_location_to_filesystem(movement_location_t new_location) {
+    movement_location_t maybe_location = {0};
+    filesystem_read_file("location.u32", (char *)&maybe_location.reg, sizeof(movement_location_t));
+    if (new_location.reg != maybe_location.reg) {
+        filesystem_write_file("location.u32", (char *)&new_location.reg, sizeof(movement_location_t));
+    }
+}
+
+// Contexts from earlier harness_init calls. On the watch a context lives for
+// good, and some faces point it at static memory (nanosec_face) or hang more
+// allocations off it, so they're kept, still reachable, rather than freed.
+static void **retired_contexts;
+static size_t retired_count;
+
+static void _retire_context(void *context) {
+    if (!context) return;
+    void **grown = realloc(retired_contexts, (retired_count + 1) * sizeof(void *));
+    if (!grown) abort();
+    retired_contexts = grown;
+    retired_contexts[retired_count++] = context;
+}
+
 void harness_init(watch_lcd_type_t lcd, watch_date_time_t utc, movement_settings_t settings) {
     file_count = 0;
-    for (uint8_t i = 0; i < MOVEMENT_NUM_FACES; i++) free(watch_face_contexts[i]);
+    for (uint8_t i = 0; i < MOVEMENT_NUM_FACES; i++) _retire_context(watch_face_contexts[i]);
     memset(watch_face_contexts, 0, sizeof(watch_face_contexts));
     memset(scheduled_tasks, 0, sizeof(scheduled_tasks));
     memset(watch_faces, 0, sizeof(watch_faces));
