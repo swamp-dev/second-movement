@@ -94,7 +94,7 @@ test: $(addprefix build/,$(TESTS))
 .SECONDEXPANSION:
 # Any header in test/ or lib/ triggers a rebuild, so a header-only change is never
 # tested against a stale binary.
-HEADERS := $(wildcard *.h stubs/*.h stubs/board/*.h fakes/*.h harness/*.h ../movement.h ../watch-faces/*/*.h ../lib/*/*.h ../filesystem/*.h ../littlefs/*.h ../utz/*.h \
+HEADERS := $(wildcard *.h stubs/*.h stubs/board/*.h fakes/*.h harness/*.h ../movement.h ../watch-faces/*/*.h ../lib/*/*.h ../filesystem/*.h ../location/*.h ../littlefs/*.h ../utz/*.h \
     ../watch-library/shared/watch/*.h)
 
 build/%: $$($$*_SRCS) $(HEADERS)

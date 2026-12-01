@@ -712,7 +712,8 @@ void movement_set_local_date_time(watch_date_time_t date_time) {
 
 // movement.c:832-846
 void movement_store_settings(void) {
-    movement_settings_t old_settings;
+    // Zeroed here (movement.c doesn't): with no settings file, the read leaves it as is.
+    movement_settings_t old_settings = {0};
     filesystem_read_file("settings.u32", (char *)&old_settings, sizeof(movement_settings_t));
     if (movement_state.settings.reg != old_settings.reg) {
         filesystem_write_file("settings.u32", (char *)&movement_state.settings, sizeof(movement_settings_t));
@@ -797,7 +798,8 @@ bool movement_set_accelerometer_motion_threshold(uint8_t new_threshold) {
 }
 
 // movement.c:931-951. The harness has no thermistor and reports a fixed
-// temperature, as the simulator does (25 °C).
+// temperature, as the simulator does (25 °C). So a watch with no sensor,
+// where movement returns (float)0xFFFFFFFF, isn't covered.
 float movement_get_temperature(void) {
     return HARNESS_TEMPERATURE_C;
 }

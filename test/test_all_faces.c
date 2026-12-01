@@ -9,10 +9,12 @@
 // watch-faces.mk, so a new face is in it with no edit here. all_faces_skip.h
 // says what is left out and why.
 //
-// A failure prints the face, LCD, seed and step. To replay one run:
-//   ALL_FACES_ONLY=<face> ALL_FACES_LCD=<classic|custom> ALL_FACES_SEED=<seed> build/test_all_faces
-// ALL_FACES_SEED alone changes the seed of every run, and ALL_FACES_STEPS the
-// number of steps in each.
+// A failure prints the face, LCD, seed and step, and the command that replays
+// it: ALL_FACES_ONLY=<face> build/test_all_faces, which runs that face alone,
+// classic then custom, and keeps its printf output. ALL_FACES_LCD=<classic|
+// custom> runs one LCD only, but a face's statics carry over from the classic
+// run, so a custom failure may not reproduce that way. ALL_FACES_SEED changes
+// the seed of every run, and ALL_FACES_STEPS the number of steps in each.
 
 #include <signal.h>
 #include <stdio.h>
@@ -67,6 +69,21 @@ static skip_kind_t skip_kind(const char *name) {
         if (strcmp(skips[i].name, name) == 0) return skips[i].kind;
     }
     return SKIP_NONE;
+}
+
+// Every SKIP_RUN and SKIP_GLYPHS entry names a face in the list, so an entry
+// for a renamed or removed face doesn't linger.
+static bool skips_name_faces(void) {
+    bool ok = true;
+    for (size_t i = 0; skips[i].name; i++) {
+        bool found = false;
+        for (size_t f = 0; f < NUM_FACES && !found; f++) found = strcmp(skips[i].name, faces[f].name) == 0;
+        if (!found) {
+            fprintf(stderr, "test_all_faces: all_faces_skip.h names %s, which isn't in watch-faces.mk\n", skips[i].name);
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 // What is running, for the failure report.
@@ -268,6 +285,11 @@ int main(void) {
     seed_env = getenv("ALL_FACES_SEED");
     const char *steps_env = getenv("ALL_FACES_STEPS");
     int steps = steps_env ? atoi(steps_env) : DEFAULT_STEPS;
+    if (steps <= 0 || (lcd_name && strcmp(lcd_name, "classic") != 0 && strcmp(lcd_name, "custom") != 0)) {
+        fprintf(stderr, "test_all_faces: ALL_FACES_STEPS must be a positive number and ALL_FACES_LCD classic or custom\n");
+        return 1;
+    }
+    if (!skips_name_faces()) return 1;
 
     // Faces printf debug output (lis2dw_monitor_face prints every reading):
     // thousands of lines, some binary. It goes to /dev/null unless one face is
