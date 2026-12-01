@@ -11,7 +11,7 @@ LDLIBS := -lm
 # One program per test file: add test_<name> to TESTS and list its sources
 # as test_<name>_SRCS.
 TESTS := test_zodiac test_planetary test_sun_events test_pet test_filesystem test_zone_offset test_display test_segment_art test_moon_shape test_watch_utility
-TESTS += test_face_timer test_face_countdown test_face_moon_phase test_face_pet
+TESTS += test_face_timer test_face_countdown test_face_moon_phase test_face_pet test_face_zodiac
 TESTS += test_all_faces
 test_zodiac_SRCS := test_zodiac.c ../lib/zodiac/zodiac.c ../lib/sunriset/sunriset.c
 test_planetary_SRCS := test_planetary.c ../lib/planetary/planetary.c ../lib/sun_events/sun_events.c ../lib/sunriset/sunriset.c
@@ -54,6 +54,8 @@ test_face_moon_phase_SRCS := test_face_moon_phase.c ../watch-faces/complication/
     ../lib/moon_shape/moon_shape.c ../lib/segment_art/segment_art.c $(HARNESS_SRCS)
 test_face_pet_SRCS := test_face_pet.c ../watch-faces/complication/pet_face.c \
     ../lib/pet/pet.c ../lib/segment_art/segment_art.c $(HARNESS_SRCS)
+test_face_zodiac_SRCS := test_face_zodiac.c ../watch-faces/complication/zodiac_face.c \
+    ../lib/zodiac/zodiac.c ../lib/sunriset/sunriset.c $(HARNESS_SRCS)
 
 # The all-faces smoke test: every face watch-faces.mk lists, less the
 # SKIP_BUILD entries in all_faces_skip.h, linked into one program with the
